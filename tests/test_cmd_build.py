@@ -162,3 +162,16 @@ def test_generate_report_unknown_status(capsys):
         generate_report(results, "/tmp/logs")
     captured = capsys.readouterr()
     assert "[?] weird_job: UNKNOWN_STATUS (#99)" in captured.out
+
+
+def test_generate_report_unknown_is_not_failure(capsys):
+    """状态未知单独统计，不并入失败"""
+    results = [_make_result("unknown_job", BuildStatus.UNKNOWN, 200)]
+    with pytest.raises(SystemExit) as exc:
+        generate_report(results, "/tmp/logs")
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "成功: 0 个" in captured.out
+    assert "失败: 0 个" in captured.out
+    assert "未知: 1 个" in captured.out
+    assert "[?] unknown_job: UNKNOWN (#200)" in captured.out
