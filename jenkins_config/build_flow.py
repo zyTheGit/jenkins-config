@@ -31,6 +31,17 @@ if TYPE_CHECKING:
 # 编号探测的并发上限，避免 Job 数量很多时占满线程
 PROBE_WORKERS = 8
 
+# 状态查询连续失败时的宽限秒数：查不到状态不等于构建失败
+STATUS_UNKNOWN_GRACE = 60
+
+# 控制台收尾行 → 构建状态；状态接口不可用时以它为准
+_CONSOLE_FINISHED = {
+    "Finished: SUCCESS": BuildStatus.SUCCESS,
+    "Finished: FAILURE": BuildStatus.FAILURE,
+    "Finished: UNSTABLE": BuildStatus.FAILURE,
+    "Finished: ABORTED": BuildStatus.ABORTED,
+}
+
 
 @dataclass(frozen=True)
 class Selection:
@@ -464,6 +475,15 @@ def _build_single(
     log_file = str(Path(log_dir) / f"{job.key}_#{build_num}.log")
     log_content = client.get_build_log(job.path, build_num)
 
+    if status == BuildStatus.UNKNOWN:
+        resolved = _status_from_console(log_content)
+        if resolved != BuildStatus.UNKNOWN:
+            log_warn(
+                f"状态查询失败，按控制台日志判定：{job.key} (#{build_num}) "
+                f"- {resolved.value}"
+            )
+            status = resolved
+
     if not log_content and status != BuildStatus.SUCCESS:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         diagnostic_info = [
@@ -507,6 +527,11 @@ def _build_single(
             for line in error_lines:
                 print(f"    {line}")
             print()
+    elif status == BuildStatus.UNKNOWN:
+        log_error(
+            f"无法确认构建结果：{job.key} (#{build_num}) - "
+            f"状态接口不可用，请到 Jenkins 控制台确认"
+        )
     else:
         log_warn(f"构建中止：{job.key} (#{build_num})")
 
@@ -522,14 +547,37 @@ def _build_single(
     )
 
 
+def _status_from_console(log_content: str) -> BuildStatus:
+    """从控制台收尾行判定构建状态
+
+    Jenkins 在构建结束时写入 ``Finished: SUCCESS`` 一类收尾行；状态接口
+    不可用时以它为准。没有收尾行说明构建还没结束。
+
+    Args:
+        log_content: 构建控制台文本
+
+    Returns:
+        判定出的状态；无法判定时为 UNKNOWN
+    """
+    for line in reversed(log_content.strip().splitlines()[-20:]):
+        for marker, status in _CONSOLE_FINISHED.items():
+            if line.strip().startswith(marker):
+                return status
+    return BuildStatus.UNKNOWN
+
+
 def _wait_for_build(
     client: JenkinsClient, config: Config, job: Job, build_num: int
 ) -> BuildStatus:
-    """轮询构建状态，直到完成或超时"""
+    """轮询构建状态，直到完成或超时
+
+    状态查询连续失败超过 STATUS_UNKNOWN_GRACE 秒时返回 UNKNOWN，交由调用方
+    用控制台日志判定——查询失败不等同于构建失败。
+    """
     start = time.time()
     timeout = config.build.build_timeout
     poll_interval = config.build.poll_interval
-    unknown_count = 0
+    unknown_since: float | None = None
 
     while True:
         elapsed = time.time() - start
@@ -546,19 +594,19 @@ def _wait_for_build(
             return info.status
 
         if info.status == BuildStatus.UNKNOWN:
-            unknown_count += 1
-            if unknown_count >= 3:
-                log_error(
-                    f"连续 {unknown_count} 次状态查询失败: "
-                    f"{job.key} (#{build_num})"
+            if unknown_since is None:
+                unknown_since = elapsed
+            elif elapsed - unknown_since >= STATUS_UNKNOWN_GRACE:
+                log_warn(
+                    f"状态查询连续失败 {int(elapsed - unknown_since)} 秒，"
+                    f"停止轮询：{job.key} (#{build_num})"
                 )
-                return BuildStatus.FAILURE
+                return BuildStatus.UNKNOWN
             log_warn(
-                f"状态查询失败 ({unknown_count}/3): "
-                f"{job.key} (#{build_num})"
+                f"状态查询失败，稍后重试：{job.key} (#{build_num})"
             )
         else:
-            unknown_count = 0
+            unknown_since = None
 
         mins, secs = divmod(int(elapsed), 60)
         log_info(f"监控中：{job.key} (#{build_num}) - 已运行 {mins}分{secs}秒")

@@ -44,6 +44,7 @@ One owner per seam; callers invoke it and never restate its rules.
 - `build_flow.py` implements both strategies: blocking (trigger → queue poll → status poll → log fetch → `BuildResult`) and queued (`trigger_queued`, used by MCP, records a `BUILDING` entry).
 - Parallel execution is CLI-only (`run_blocking` + `ThreadPoolExecutor`).
 - Failed trigger or queue timeout goes through `build_errors.save_error_log()`; `extract_error_lines()` picks the relevant console lines.
+- Status-query failures are not build failures: `_wait_for_build` returns `UNKNOWN` after `STATUS_UNKNOWN_GRACE` seconds of consecutive failures, `_status_from_console()` settles it from the console `Finished:` line, and anything still unresolved stays `UNKNOWN` — reported separately, never as `FAILURE`.
 - History is `<config dir>/data/build_history.json`, newest `MAX_RECORDS=100`; a corrupt file is preserved as `.corrupt` before starting empty. Build logs live under `build.log_dir` and are pruned by `build.log_retention_days`.
 
 ## Interactive & CLI

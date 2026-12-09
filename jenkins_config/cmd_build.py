@@ -241,11 +241,14 @@ def generate_report(results: list[BuildResult], log_dir: str):
 
     total = len(results)
     success = sum(1 for r in results if r.status == BuildStatus.SUCCESS)
-    failure = total - success
+    unknown = sum(1 for r in results if r.status == BuildStatus.UNKNOWN)
+    failure = total - success - unknown
 
     print(f"总计: {total} 个 Job")
     print(f"成功: {success} 个")
     print(f"失败: {failure} 个")
+    if unknown:
+        print(f"未知: {unknown} 个（状态接口不可用，结果无法确认）")
     print()
 
     print_sep("-")
@@ -269,5 +272,5 @@ def generate_report(results: list[BuildResult], log_dir: str):
     print(f"结束时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     print_sep("=")
 
-    if failure > 0:
+    if failure > 0 or unknown > 0:
         sys.exit(1)

@@ -53,7 +53,7 @@ def show_history(config_file: Path, env: str | None):
         print("暂无记录")
         return
 
-    icons = {"SUCCESS": "[OK]", "BUILDING": "[RUN]", "FAILURE": "[FAIL]"}
+    icons = {"SUCCESS": "[OK]", "BUILDING": "[RUN]", "FAILURE": "[FAIL]", "UNKNOWN": "[?]"}
     for r in records:
         status_icon = icons.get(r.status, "[FAIL]")
         print(

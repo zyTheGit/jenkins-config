@@ -1,6 +1,7 @@
 """阻塞构建接缝测试 - run_blocking / select_rebuild_jobs"""
 
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -19,6 +20,20 @@ from jenkins_config.config_types import (
 )
 from jenkins_config.history import BuildRecord, HistoryManager
 from jenkins_config.jenkins import BuildStatus, JenkinsClient
+
+
+@contextmanager
+def _fake_clock():
+    """用 sleep 推进虚拟时间，避免真实等待"""
+    now = [0.0]
+
+    def _advance(seconds):
+        now[0] += seconds
+
+    with patch("jenkins_config.build_flow.time.time", lambda: now[0]), patch(
+        "jenkins_config.build_flow.time.sleep", _advance
+    ):
+        yield
 
 
 def _config(**build_kwargs) -> Config:
@@ -183,15 +198,56 @@ def test_run_blocking_waits_through_building(mock_client, tmp_path):
     assert outcome.results[0].duration == 30
 
 
-def test_run_blocking_three_unknown_statuses_fail(mock_client, tmp_path):
+def test_run_blocking_transient_unknown_status_recovers(mock_client, tmp_path):
+    """短暂状态查询失败后恢复，不应中断监控"""
+    unknown = Mock(status=BuildStatus.UNKNOWN, duration=0)
+    building = Mock(status=BuildStatus.BUILDING, duration=0)
+    success = Mock(status=BuildStatus.SUCCESS, duration=30)
+    mock_client.get_build_status.side_effect = [
+        unknown, unknown, building, success, success,
+    ]
+    mock_client.get_build_log.return_value = "Finished: SUCCESS\n"
+
+    with _fake_clock():
+        outcome = run_blocking(
+            mock_client, _config(build_timeout=600), [_job()], str(tmp_path)
+        )
+
+    assert outcome.results[0].status == BuildStatus.SUCCESS
+
+
+def test_run_blocking_unknown_status_resolved_from_console(mock_client, tmp_path):
+    """回归：状态接口持续失败但日志已收尾为 SUCCESS，不能报成失败"""
     mock_client.get_build_status.return_value = Mock(
         status=BuildStatus.UNKNOWN, duration=0
     )
+    mock_client.get_build_log.return_value = (
+        "Step 8/8 : CMD [\"nginx\"]\n"
+        "Successfully tagged example:1\n"
+        "Finished: SUCCESS\n"
+    )
 
-    with patch("jenkins_config.build_flow.time.sleep"):
-        outcome = run_blocking(mock_client, _config(), [_job()], str(tmp_path))
+    with _fake_clock():
+        outcome = run_blocking(
+            mock_client, _config(build_timeout=600), [_job()], str(tmp_path)
+        )
 
-    assert outcome.results[0].status == BuildStatus.FAILURE
+    assert outcome.results[0].status == BuildStatus.SUCCESS
+
+
+def test_run_blocking_unknown_status_without_console_marker(mock_client, tmp_path):
+    """状态与日志都无法判定时报告未知，而不是失败"""
+    mock_client.get_build_status.return_value = Mock(
+        status=BuildStatus.UNKNOWN, duration=0
+    )
+    mock_client.get_build_log.return_value = "build output so far"
+
+    with _fake_clock():
+        outcome = run_blocking(
+            mock_client, _config(build_timeout=600), [_job()], str(tmp_path)
+        )
+
+    assert outcome.results[0].status == BuildStatus.UNKNOWN
 
 
 def test_run_blocking_build_timeout(mock_client, tmp_path):
