@@ -102,7 +102,7 @@ One owner per seam; callers invoke it and never restate its rules.
 
 - Hub: `personal`
 - Profile: `personal-dev`
-- Skills: `grill-me`, `to-spec`, `to-tickets`, `domain-modeling`, `prototype`, `implement-spec`, `tdd`, `codebase-design`, `setup-ts-deep-modules`, `module-splitter`, `diagnosing-bugs`, `code-review`, `pr`, `research`, `handoff`
+- Skills: `ask-matt`, `setup-matt-pocock-skills`, `grill-me`, `to-spec`, `to-tickets`, `triage`, `domain-modeling`, `prototype`, `implement-spec`, `wayfinder`, `tdd`, `codebase-design`, `setup-ts-deep-modules`, `diagnosing-bugs`, `pr`, `research`, `handoff`
 
 ## [profile] 10-personal-engineering.md (personal:personal-base)
 
